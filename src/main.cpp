@@ -1,20 +1,8 @@
-// =============================================================================
-// WiFi-CSI Radar — dual-screen console (Cardputer ADV)
-//
-//   * External 2.8" ILI9341 (top): PPI-style radar scope (sweep + contacts).
-//   * Built-in screen (bottom): status pill, PRESENCE/CLEAR, motion graph, keys.
-//
-//   RADAR_FAKE = 1 (default): synthesizes data, NO sensor needed.
-//   RADAR_FAKE = 0          : live frames from the Monster C5 over Serial1/Grove.
-//
-// Keys:  c = calibrate    , = threshold-    / = threshold+    ` = settings menu
-// =============================================================================
-#include <M5Cardputer.h>
-#include <M5Unified.h>
+// Wi-Fi CSI acquisition and radar UI for the Cardputer ADV and T-Deck Plus.
 #include <math.h>
-#include "radar_link.h"
-#include "ext_panel.h"
 #include <Preferences.h>
+#include "radar_board.h"
+#include "radar_link.h"
 
 #ifndef RADAR_FAKE
 #define RADAR_FAKE 1
@@ -60,7 +48,6 @@ static float      gCsiVarMax   = 0.001f;
 static float      gCsiVarMin   = 0.0f;
 static float      gCsiPhaVarMax = 0.001f;
 static float      gCsiPhaVarMin = 0.0f;
-static const float kCsiThresh  = 0.15f;
 
 static void IRAM_ATTR promiscuousRxCb(void*, wifi_promiscuous_pkt_type_t) {}
 
@@ -135,11 +122,14 @@ static void IRAM_ATTR csiCallback(void*, wifi_csi_info_t* info) {
 
 static RadarLink       radar;
 
-static M5Canvas        canvas(&M5Cardputer.Display);   // bottom (built-in) buffer
-static LGFX_ExtILI9341 extPanel;                       // external 2.8" ILI9341
-static M5Canvas        topCanvas(&extPanel);           // top render buffer (240x180)
-static bool            extReady   = false;
+static M5Canvas        canvas;
+static M5Canvas        topCanvas;   // Radar render buffer (240x180).
+static bool            radarReady = false;
+#if defined(RADAR_CSI)
+static float           gThreshold = 0.15f;
+#else
 static float           gThreshold = 0.35f;
+#endif
 static const float     EXT_ZOOM   = 320.0f / 240.0f;   // 240x180 * 1.333 = 320x240, fills panel
 
 // ── Color palettes & runtime settings ─────────────────────────────────────────
@@ -151,7 +141,7 @@ static const Palette kPalettes[] = {
     { 255,  40,  40, 255, 120,  40,  "RED"    },
     {  40, 120, 255,   0, 200, 255,  "BLUE"   },
 };
-static const uint8_t kNumPalettes = 5;
+static constexpr uint8_t kNumPalettes = sizeof(kPalettes) / sizeof(kPalettes[0]);
 
 static uint8_t  gColorIdx     = 0;
 static uint8_t  gBright       = 80;
@@ -172,9 +162,8 @@ static void applyPalette(uint8_t idx) {
     gColB = rgb565(kPalettes[idx].bR, kPalettes[idx].bG, kPalettes[idx].bB);
 }
 
-static void applyBrightness() {
-    M5Cardputer.Display.setBrightness((uint8_t)((uint32_t)gBright * 255 / 100));
-    // EXT panel BL is wired to 5V (not a GPIO) — brightness handled in applyExtBrightness()
+static void pushStatusBuffer() {
+    canvas.pushSprite(&radarBoard::statusDisplay(), 0, 0);
 }
 
 // Scale the topCanvas pixel buffer by gExtBright% before pushRotateZoom.
@@ -201,7 +190,7 @@ static void saveSettings() {
     prefs.begin("radar", false);
     prefs.putUChar("palette",   gColorIdx);
     prefs.putUChar("bright",    gBright);
-    prefs.putUChar("extbright", gExtBright);
+    if (radarBoard::kHasExternalDisplay) prefs.putUChar("extbright", gExtBright);
     prefs.end();
 }
 
@@ -210,7 +199,7 @@ static void loadSettings() {
     prefs.begin("radar", true);
     gColorIdx  = prefs.getUChar("palette",   0);
     gBright    = prefs.getUChar("bright",   80);
-    gExtBright = prefs.getUChar("extbright",80);
+    if (radarBoard::kHasExternalDisplay) gExtBright = prefs.getUChar("extbright", 80);
     prefs.end();
     if (gColorIdx >= kNumPalettes) gColorIdx = 0;
     if (gBright    < 10 || gBright    > 100) gBright    = 80;
@@ -257,8 +246,9 @@ static void serviceFake() {
 
 // Small battery icon: 16x7 (14px body + 2px nub).  Level=-1 → grey/unknown.
 static void drawBatIcon(M5Canvas& c, int bx, int by) {
-  int  level = (int)M5.Power.getBatteryLevel();
-  bool chg   = (M5.Power.isCharging() == 1);
+  const auto battery = radarBoard::battery();
+  const int level = battery.level;
+  const bool chg = battery.charging;
   uint16_t col;
   if      (level < 0)    col = c.color565(100, 100, 100);  // unknown
   else if (chg)          col = c.color565(  0, 220, 255);  // charging: cyan
@@ -297,7 +287,7 @@ static void initWiFi() {
     char msg[48];
     snprintf(msg, sizeof(msg), "Joining %s...", HOME_SSID);
     canvas.drawString(msg, (canvas.width() - canvas.textWidth(msg)) / 2, canvas.height() / 2 - 4);
-    canvas.pushSprite(0, 0);
+    pushStatusBuffer();
     delay(200);
   }
   if (WiFi.status() == WL_CONNECTED) {
@@ -387,16 +377,27 @@ static bool runWifiPicker() {
         canvas.setTextSize(1); canvas.setTextColor(canvas.color565(70, 70, 70), cBar);
         canvas.drawString(t, (W - canvas.textWidth(t)) / 2, H - 10);
     };
-    // wait for a single keypress, return first char in word
-    auto waitKey = [&]() -> char {
+    auto waitKey = []() -> char {
         for (;;) {
-            M5Cardputer.update();
-            if (M5Cardputer.Keyboard.isChange() && M5Cardputer.Keyboard.isPressed()) {
-                auto w = M5Cardputer.Keyboard.keysState().word;
-                if (!w.empty()) return w[0];
-            }
+            const auto keys = radarBoard::readKeys();
+            if (!keys.empty()) return keys.front();
             delay(10);
         }
+    };
+
+    auto restoreConnection = []() {
+        char ssid[64] = {}, pass[64] = {};
+        if (loadWifiCreds(ssid, sizeof(ssid), pass, sizeof(pass))) {
+            WiFi.begin(ssid, pass[0] ? pass : nullptr);
+            const uint32_t start = millis();
+            while (WiFi.status() != WL_CONNECTED && millis() - start < 8000) delay(100);
+        }
+        if (WiFi.status() == WL_CONNECTED) {
+            strncpy(wifiIP, WiFi.localIP().toString().c_str(), sizeof(wifiIP) - 1);
+            wifiReady = true;
+            enableCsi();
+        }
+        return wifiReady;
     };
 
     // stop CSI + disconnect ───────────────────────────────────────────────────
@@ -416,7 +417,7 @@ static bool runWifiPicker() {
         canvas.setTextSize(1); canvas.setTextColor(gColB, cBg);
         const char* sm = "Scanning...";
         canvas.drawString(sm, (W - canvas.textWidth(sm)) / 2, H / 2 - 4);
-        ftr(""); canvas.pushSprite(0, 0);
+        ftr(""); pushStatusBuffer();
         n = WiFi.scanNetworks();
         if (n < 0) n = 0; if (n > 16) n = 16;
     };
@@ -432,7 +433,7 @@ static bool runWifiPicker() {
             canvas.setTextSize(1); canvas.setTextColor(canvas.color565(80, 80, 80), cBg);
             const char* nm = "No networks found";
             canvas.drawString(nm, (W - canvas.textWidth(nm)) / 2, H / 2 - 4);
-            ftr("any key:rescan  `:cancel");
+            ftr(radarBoard::kWifiEmptyHint);
         } else {
             for (int vi = 0; vi < visRows; vi++) {
                 int ni = scroll + vi; if (ni >= n) break;
@@ -447,31 +448,18 @@ static bool runWifiPicker() {
                 canvas.setTextColor(sel ? gColB : canvas.color565(50, 50, 50), cBg);
                 canvas.drawString(rhs, W - canvas.textWidth(rhs) - 3, y + 3);
             }
-            ftr(";/.:nav  /:select  `:cancel");
+            ftr(radarBoard::kWifiListHint);
         }
-        canvas.pushSprite(0, 0);
+        pushStatusBuffer();
 
         char c = waitKey();
-        if (c == '`') {
-            // cancel — restore previous connection if possible
-            char cs[64] = {}, cp[64] = {};
-            if (loadWifiCreds(cs, sizeof(cs), cp, sizeof(cp))) {
-                if (strlen(cp) > 0) WiFi.begin(cs, cp); else WiFi.begin(cs);
-                uint32_t t0 = millis();
-                while (WiFi.status() != WL_CONNECTED && millis() - t0 < 8000) delay(100);
-            }
-            if (WiFi.status() == WL_CONNECTED) {
-                strncpy(wifiIP, WiFi.localIP().toString().c_str(), sizeof(wifiIP) - 1);
-                wifiReady = true; enableCsi();
-            }
-            return wifiReady;
-        }
+        if (c == radarBoard::kWifiCancelKey) return restoreConnection();
         if (n == 0) {
             doScan();
         } else {
-            if      (c == ';') { if (cursor > 0) cursor--; }
-            else if (c == '.') { if (cursor < n - 1) cursor++; }
-            else if (c == '/') { pickedIdx = cursor; }
+            if      (c == radarBoard::kUpKey) { if (cursor > 0) cursor--; }
+            else if (c == radarBoard::kDownKey) { if (cursor < n - 1) cursor++; }
+            else if (radarBoard::wifiConfirm(c)) { pickedIdx = cursor; }
             if (cursor < scroll) scroll = cursor;
             if (cursor >= scroll + visRows) scroll = cursor - visRows + 1;
         }
@@ -490,17 +478,19 @@ static bool runWifiPicker() {
         for (;;) {
             canvas.fillSprite(cBg);
             char h[30]; snprintf(h, sizeof(h), "PWD: %.18s", newSsid); hdr(h);
-            int pl = (int)strlen(newPass);
-            char stars[65]; memset(stars, '*', pl); stars[pl] = '\0';
+            const int visible = min(static_cast<int>(strlen(newPass)), (W - 24) / canvas.textWidth("*"));
+            char stars[65];
+            memset(stars, '*', visible);
+            stars[visible] = '\0';
             char field[70]; snprintf(field, sizeof(field), "> %s_", stars);
             canvas.setTextSize(1); canvas.setTextColor(TFT_WHITE, cBg);
             canvas.drawString(field, 8, H / 2 - 6);
-            ftr("type pwd  /:confirm  `:cancel"); canvas.pushSprite(0, 0);
+            ftr(radarBoard::kWifiPasswordHint); pushStatusBuffer();
 
             char c = waitKey();
-            if (c == '/') break;
-            if (c == '`') return false;
-            if (c == '\b' || c == 0x7f || c == 8) {
+            if (radarBoard::wifiConfirm(c)) break;
+            if (c == radarBoard::kWifiCancelKey) return restoreConnection();
+            if (c == '\b' || c == 0x7f) {
                 int l = (int)strlen(newPass); if (l > 0) newPass[l - 1] = '\0';
             } else if (c >= 0x20 && c <= 0x7e) {
                 int l = (int)strlen(newPass); if (l < 63) { newPass[l] = c; newPass[l + 1] = '\0'; }
@@ -512,7 +502,7 @@ static bool runWifiPicker() {
     canvas.fillSprite(cBg); hdr(">> CONNECTING <<");
     char cm[48]; snprintf(cm, sizeof(cm), "Joining %s...", newSsid);
     canvas.setTextSize(1); canvas.setTextColor(gColB, cBg);
-    canvas.drawString(cm, (W - canvas.textWidth(cm)) / 2, H / 2 - 4); canvas.pushSprite(0, 0);
+    canvas.drawString(cm, (W - canvas.textWidth(cm)) / 2, H / 2 - 4); pushStatusBuffer();
 
     if (isOpen || strlen(newPass) == 0) WiFi.begin(newSsid);
     else WiFi.begin(newSsid, newPass);
@@ -531,7 +521,7 @@ static bool runWifiPicker() {
         const char* fm = "Connection failed!";
         canvas.drawString(fm, (W - canvas.textWidth(fm)) / 2, H / 2 - 4);
     }
-    canvas.pushSprite(0, 0); delay(1500);
+    pushStatusBuffer(); delay(1500);
     return wifiReady;
 }
 
@@ -541,7 +531,7 @@ static void initCsi() {
     bool hasSaved = loadWifiCreds(savedSsid, sizeof(savedSsid), savedPass, sizeof(savedPass));
 
     if (!hasSaved) {
-        if (!runWifiPicker()) { delay(1000); ESP.restart(); }
+        runWifiPicker();
         return;
     }
 
@@ -555,12 +545,12 @@ static void initCsi() {
         canvas.setTextColor(gColB, TFT_BLACK);
         char msg[48]; snprintf(msg, sizeof(msg), "Joining %s...", savedSsid);
         canvas.drawString(msg, (canvas.width() - canvas.textWidth(msg)) / 2, canvas.height() / 2 - 4);
-        canvas.pushSprite(0, 0);
+        pushStatusBuffer();
         delay(200);
     }
     if (WiFi.status() != WL_CONNECTED) {
         WiFi.disconnect(); delay(500);
-        if (!runWifiPicker()) { delay(1000); ESP.restart(); }
+        runWifiPicker();
         return;
     }
     strncpy(wifiIP, WiFi.localIP().toString().c_str(), sizeof(wifiIP) - 1);
@@ -600,7 +590,7 @@ static void serviceCsi() {
     // gracefully rather than snapping off.
     float m = gCsiMotion;
     bool present;
-    if (m > kCsiThresh) {
+    if (m > gThreshold) {
         holdCnt    = kHold;
         heldMotion = m;
         present    = true;
@@ -622,23 +612,37 @@ static void serviceCsi() {
 #endif
 
 // --------------------------------------------------------------------------
-// In-app settings menu (ESC to open/close)
+// In-app settings menu
 // --------------------------------------------------------------------------
+enum class Setting { Palette, Screen, ExternalPanel, Wifi };
+struct MenuItem { Setting setting; const char* label; };
+static constexpr MenuItem kMenuItems[] = {
+    {Setting::Palette, "PALETTE"},
+    {Setting::Screen, "SCREEN"},
+#ifndef RADAR_T_DECK_PLUS
+    {Setting::ExternalPanel, "EXT PANEL"},
+#endif
+#if defined(RADAR_CSI)
+    {Setting::Wifi, "WIFI NET"},
+#endif
+};
+static constexpr int kMenuItemCount = sizeof(kMenuItems) / sizeof(kMenuItems[0]);
+
 static void menuAdjust(int dir) {
-    switch (gMenuCursor) {
-        case 0:
-            gColorIdx = (gColorIdx + kNumPalettes + (uint8_t)(dir > 0 ? 1 : kNumPalettes - 1)) % kNumPalettes;
-            applyPalette(gColorIdx);
+    switch (kMenuItems[gMenuCursor].setting) {
+        case Setting::Palette:
+            applyPalette((gColorIdx + kNumPalettes + dir) % kNumPalettes);
             break;
-        case 1:
-            gBright = (uint8_t)constrain((int)gBright + (dir > 0 ? 10 : -10), 10, 100);
-            M5Cardputer.Display.setBrightness((uint8_t)((uint32_t)gBright * 255 / 100));
+        case Setting::Screen:
+            gBright = (uint8_t)constrain((int)gBright + dir * 10, 10, 100);
+            radarBoard::setBrightness(gBright);
             break;
-        case 2:
-            gExtBright = (uint8_t)constrain((int)gExtBright + (dir > 0 ? 10 : -10), 10, 100);
+        case Setting::ExternalPanel:
+            gExtBright = (uint8_t)constrain((int)gExtBright + dir * 10, 10, 100);
             break;
 #if defined(RADAR_CSI)
-        case 3:
+        case Setting::Wifi:
+            saveSettings();
             gMenuOpen = false;
             runWifiPicker();
             break;
@@ -664,15 +668,10 @@ static void drawMenu() {
     const char* hdr = ">> SETTINGS <<";
     canvas.drawString(hdr, (W - canvas.textWidth(hdr)) / 2, 3);
 
-    // menu rows
-#if defined(RADAR_CSI)
-    const char* const labels[] = { "PALETTE", "SCREEN", "EXT PANEL", "WIFI NET" };
-    const int numItems = 4, rowH = 20, textOff = 6;
-#else
-    const char* const labels[] = { "PALETTE", "SCREEN", "EXT PANEL" };
-    const int numItems = 3, rowH = 24, textOff = 8;
-#endif
-    for (int i = 0; i < numItems; i++) {
+    // Menu rows
+    const int rowH = kMenuItemCount == 4 ? 20 : 24;
+    const int textOff = kMenuItemCount == 4 ? 6 : 8;
+    for (int i = 0; i < kMenuItemCount; i++) {
         int  y   = 16 + i * rowH;
         bool sel = (i == (int)gMenuCursor);
 
@@ -680,15 +679,15 @@ static void drawMenu() {
         canvas.drawString(">", 4, y + textOff);
 
         canvas.setTextColor(sel ? TFT_WHITE : cDim, cBg);
-        canvas.drawString(labels[i], 16, y + textOff);
+        canvas.drawString(kMenuItems[i].label, 16, y + textOff);
 
         char val[20];
-        switch (i) {
-            case 0: snprintf(val, sizeof(val), "%s", kPalettes[gColorIdx].name); break;
-            case 1: snprintf(val, sizeof(val), "%d%%", (int)gBright); break;
-            case 2: snprintf(val, sizeof(val), "%d%%", (int)gExtBright); break;
+        switch (kMenuItems[i].setting) {
+            case Setting::Palette: snprintf(val, sizeof(val), "%s", kPalettes[gColorIdx].name); break;
+            case Setting::Screen: snprintf(val, sizeof(val), "%d%%", (int)gBright); break;
+            case Setting::ExternalPanel: snprintf(val, sizeof(val), "%d%%", (int)gExtBright); break;
 #if defined(RADAR_CSI)
-            case 3: {
+            case Setting::Wifi: {
                 String cur = WiFi.SSID();
                 if (cur.length() > 0) snprintf(val, sizeof(val), "%.12s", cur.c_str());
                 else strncpy(val, "> SCAN", sizeof(val));
@@ -700,17 +699,17 @@ static void drawMenu() {
         canvas.setTextColor(sel ? gColB : cDim, cBg);
         canvas.drawString(val, W - canvas.textWidth(val) - 8, y + textOff);
 
-        if (i < numItems - 1) canvas.drawFastHLine(8, y + rowH - 2, W - 16, cSep);
+        if (i < kMenuItemCount - 1) canvas.drawFastHLine(8, y + rowH - 2, W - 16, cSep);
     }
 
     // footer
     canvas.fillRect(0, H - 14, W, 14, cBar);
     canvas.drawFastHLine(0, H - 14, W, gColA);
     canvas.setTextColor(cDim, cBar);
-    const char* hint = ";/.:nav  ,//:change  `:save";
+    const char* hint = radarBoard::kSettingsHint;
     canvas.drawString(hint, (W - canvas.textWidth(hint)) / 2, H - 11);
 
-    canvas.pushSprite(0, 0);
+    pushStatusBuffer();
 }
 
 // --------------------------------------------------------------------------
@@ -772,17 +771,16 @@ static void drawBottom() {
 
   // motion graph
   canvas.setTextSize(1);
-  const int gx = 4, gy = 54, gw = W - 8, gh = 50;
+  const int gx = 4, gy = 54, gw = W - 8, gh = H - 85;
   canvas.drawRect(gx, gy, gw, gh, cBorder);
   int ty = gy + gh - 1 - (int)(gThreshold * (gh - 2));
   canvas.drawFastHLine(gx + 1, ty, gw - 2, canvas.color565(180, 0, 180));
 
-  int cols = gw - 2;
-  int n    = RadarLink::historySize();
-  if (cols > n) cols = n;
-  int xoff = (gw - 2) - cols;
+  const int cols = gw - 2;
+  const int n = RadarLink::historySize();
   for (int i = 0; i < cols; ++i) {
-    float v = radar.historyAt(n - cols + i);
+    const int sample = cols > n ? i * n / cols : n - cols + i;
+    float v = radar.historyAt(sample);
     int barh = (int)(v * (gh - 2));
     if (barh < 0) barh = 0;
     if (barh > gh - 2) barh = gh - 2;
@@ -790,7 +788,7 @@ static void drawBottom() {
     uint16_t col = (v > gThreshold)
       ? canvas.color565(220,   0, 200)
       : canvas.color565(  0, 160, 200);
-    canvas.drawFastVLine(gx + 1 + xoff + i, gy + gh - 1 - barh, barh, col);
+    canvas.drawFastVLine(gx + 1 + i, gy + gh - 1 - barh, barh, col);
   }
 
   // footer
@@ -800,7 +798,7 @@ static void drawBottom() {
   canvas.setTextColor(cCyan, TFT_BLACK);
   canvas.drawString(foot, 4, gy + gh + 4);
   canvas.setTextColor(cPurple, TFT_BLACK);
-  canvas.drawString(",.mode [c]cal  [ [ ]thr-  [ ] ]thr+", 4, gy + gh + 15);
+  canvas.drawString(radarBoard::kStatusHint, 4, gy + gh + 15);
 
   // outer frame + corner dots
   canvas.drawFastHLine(0,   0,   W, cBorder);
@@ -812,7 +810,7 @@ static void drawBottom() {
   canvas.fillRect(0,   H-2, 2, 2, cCorner);
   canvas.fillRect(W-2, H-2, 2, 2, cCorner);
 
-  canvas.pushSprite(0, 0);
+  pushStatusBuffer();
 }
 
 // --------------------------------------------------------------------------
@@ -827,7 +825,8 @@ struct Ripple { float ang; float rad; uint32_t birth; bool active; };
 static Ripple         ripples[6];
 static float          gBEAR = 0.0f;
 static float          gLastBrg  = 0.0f;
-static int            gViewMode = 0;   // 0 = PPI radar scope, 1 = 3-D raycaster
+enum class View { Radar, Raycaster, Status };
+static View           gView = View::Radar;
 
 // Returns an angle in [0, TAU) that avoids ±30° around 6 o'clock (π/2) and 12 o'clock (3π/2).
 // Blips spawned at these angles overlap the central ghost avatar in the raycaster view.
@@ -1045,7 +1044,7 @@ static void drawCamIcon(int cx, int cy) {
 }
 
 static void drawRaycaster() {
-  if (!extReady) return;
+  if (!radarReady) return;
   const auto& s      = radar.state();
   const bool  linkOk  = !radar.stale(750);
   const bool  present = linkOk && s.presence;
@@ -1403,12 +1402,12 @@ static void drawRaycaster() {
   // ── GHOST — very last draw call, guaranteed on top of everything ──────────
   drawGhost(rCx, rCy - 5, now);
 
-  applyExtBrightness();
-  topCanvas.pushRotateZoom(160, 120, 0.0f, EXT_ZOOM, EXT_ZOOM);
+  if (radarBoard::kHasExternalDisplay) applyExtBrightness();
+  topCanvas.pushRotateZoom(&radarBoard::radarDisplay(), 160, 120, 0.0f, EXT_ZOOM, EXT_ZOOM);
 }
 
 static void drawTop() {
-  if (!extReady) return;
+  if (!radarReady) return;
   const auto& s = radar.state();
   const bool     linkOk  = !radar.stale(750);
   const bool     present = linkOk && s.presence;
@@ -1645,66 +1644,75 @@ static void drawTop() {
   topCanvas.fillRect(W-2, H-2, 2, 2, cCorner);
 
   // scale-to-fit onto the 320x240 TFT (240x180 * EXT_ZOOM = 320x240, no letterbox)
-  applyExtBrightness();
-  topCanvas.pushRotateZoom(160, 120, 0.0f, EXT_ZOOM, EXT_ZOOM);
+  if (radarBoard::kHasExternalDisplay) applyExtBrightness();
+  topCanvas.pushRotateZoom(&radarBoard::radarDisplay(), 160, 120, 0.0f, EXT_ZOOM, EXT_ZOOM);
 }
 
 // --------------------------------------------------------------------------
 static void serviceKeys() {
-  if (!M5Cardputer.Keyboard.isChange() || !M5Cardputer.Keyboard.isPressed()) return;
-  auto st = M5Cardputer.Keyboard.keysState();
-  for (char c : st.word) {
+  for (char c : radarBoard::readKeys()) {
     if (gMenuOpen) {
-#if defined(RADAR_CSI)
-      if      (c == ';') gMenuCursor = (gMenuCursor + 3) % 4;
-      else if (c == '.') gMenuCursor = (gMenuCursor + 1) % 4;
-#else
-      if      (c == ';') gMenuCursor = (gMenuCursor + 2) % 3;
-      else if (c == '.') gMenuCursor = (gMenuCursor + 1) % 3;
-#endif
-      else if (c == ',') menuAdjust(-1);
-      else if (c == '/') menuAdjust(+1);
-      else if (c == '`') {
+      if (c == radarBoard::kUpKey) {
+        gMenuCursor = (gMenuCursor + kMenuItemCount - 1) % kMenuItemCount;
+      } else if (c == radarBoard::kDownKey) {
+        gMenuCursor = (gMenuCursor + 1) % kMenuItemCount;
+      } else if (c == radarBoard::kDecreaseKey) {
+        menuAdjust(-1);
+      } else if (c == radarBoard::kIncreaseKey) {
+        menuAdjust(+1);
+      } else if (c == radarBoard::kSettingsKey) {
         saveSettings();
         gMenuOpen = false;
       }
-    } else {
-      if      (c == '`')             { gMenuOpen = true; gMenuCursor = 0; }
-      else if (c == '.')             gViewMode = (gViewMode + 1) % 2;
-      else if (c == 'c' || c == 'C') radar.calibrate();
-      else if (c == ',') {
-        gThreshold -= 0.05f; if (gThreshold < 0.05f) gThreshold = 0.05f;
-#if !RADAR_FAKE
-        radar.setThreshold(gThreshold);
-#endif
-      } else if (c == '/') {
-        gThreshold += 0.05f; if (gThreshold > 0.95f) gThreshold = 0.95f;
-#if !RADAR_FAKE
-        radar.setThreshold(gThreshold);
-#endif
+    } else if (c == radarBoard::kSettingsKey) {
+      gMenuOpen = true;
+      gMenuCursor = 0;
+    } else if (c == radarBoard::kViewKey && radarReady) {
+      switch (gView) {
+        case View::Radar: gView = View::Raycaster; break;
+        case View::Raycaster:
+          gView = radarBoard::kHasExternalDisplay ? View::Radar : View::Status;
+          break;
+        case View::Status: gView = View::Radar; break;
       }
+#if !defined(RADAR_CSI)
+    } else if (c == 'c' || c == 'C') {
+      radar.calibrate();
+#endif
+    } else if (c == radarBoard::kDecreaseKey || c == radarBoard::kIncreaseKey) {
+      const float step = c == radarBoard::kIncreaseKey ? 0.05f : -0.05f;
+      gThreshold = constrain(gThreshold + step, 0.05f, 0.95f);
+#if !defined(RADAR_CSI) && !RADAR_FAKE
+      radar.setThreshold(gThreshold);
+#endif
     }
   }
 }
 
 void setup() {
-  auto cfg = M5.config();
-  M5Cardputer.begin(cfg, true);
-  M5Cardputer.Display.setRotation(1);
-  M5Cardputer.Display.fillScreen(TFT_BLACK);
+  Serial.begin(115200);
+  if (!radarBoard::begin()) {
+    Serial.println("Display initialization failed");
+    return;
+  }
 
+  loadSettings();
+  radarBoard::setBrightness(gBright);
+  auto& display = radarBoard::statusDisplay();
+  canvas.setPsram(radarBoard::kHasPsram);
   canvas.setColorDepth(16);
-  canvas.createSprite(M5Cardputer.Display.width(), M5Cardputer.Display.height());
+  if (!canvas.createSprite(display.width(), display.height())) {
+    Serial.println("Status buffer allocation failed");
+    display.drawString("Status buffer allocation failed", 4, 4);
+    return;
+  }
 
-  extPanel.init();
-  extPanel.setRotation(7);
-  extPanel.fillScreen(TFT_BLACK);
+  topCanvas.setPsram(radarBoard::kHasPsram);
   topCanvas.setColorDepth(16);
-  extReady = (topCanvas.createSprite(240, 180) != nullptr);  // 240x180 * EXT_ZOOM = 320x240, fills panel
+  radarReady = (topCanvas.createSprite(240, 180) != nullptr);
+  if (!radarReady) Serial.println("Radar buffer allocation failed");
 
   randomSeed(micros());
-  loadSettings();
-  applyBrightness();
 
 #if RADAR_FAKE
   camBlips[0].mac3[0] = 0x65; camBlips[0].mac3[1] = 0xDE; camBlips[0].mac3[2] = 0xAA;
@@ -1727,7 +1735,10 @@ void setup() {
 }
 
 void loop() {
-  M5Cardputer.update();
+  if (!canvas.getBuffer()) {
+    delay(100);
+    return;
+  }
   serviceKeys();
 
 #if RADAR_FAKE
@@ -1741,13 +1752,15 @@ void loop() {
   radar.poll();
 #endif
 
-  uint32_t now = millis();
-
-
-  static uint32_t lastBot = 0, lastTop = 0;
-  if (now - lastBot >= 33) { lastBot = now; if (gMenuOpen) drawMenu(); else drawBottom(); }
-  if (extReady && now - lastTop >= 125) {
-    lastTop = now;
-    if (gViewMode == 0) drawTop(); else drawRaycaster();
+  const uint32_t now = millis();
+  const bool showStatus = radarBoard::kHasExternalDisplay || gMenuOpen || gView == View::Status || !radarReady;
+  static uint32_t lastStatus = 0, lastRadar = 0;
+  if (showStatus && now - lastStatus >= 33) {
+    lastStatus = now;
+    if (gMenuOpen) drawMenu(); else drawBottom();
+  }
+  if ((radarBoard::kHasExternalDisplay || !showStatus) && radarReady && now - lastRadar >= 125) {
+    lastRadar = now;
+    if (gView == View::Radar) drawTop(); else drawRaycaster();
   }
 }

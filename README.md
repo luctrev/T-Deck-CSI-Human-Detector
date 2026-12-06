@@ -1,107 +1,129 @@
-# Cardputer Human Detector
+# Detector de movimento por Wi-Fi CSI
 
-This tiny cyber deck is detecting people using Wi-Fi. No camera. No IR sensor. No thermal camera. Just Wi-Fi and this deeply cursed little radar screen.
+Este firmware usa informações do estado do canal Wi-Fi (CSI) para estimar movimento no ambiente. O ESP32-S3 mede variações de amplitude e fase dos sinais recebidos. Quando o valor de movimento ultrapassa o limiar, a interface indica um contato.
 
-It uses Channel State Information (CSI), specifically the same Wi-Fi your router is already blasting everywhere, to detect when people are moving around. The human body is mostly water, and water messes with radio waves in very measurable ways. So we measure them.
+Os marcadores do radar são ilustrativos. A posição angular é simulada e o raio usa a intensidade do sinal recebido (RSSI). O sistema pode reagir a pessoas, animais e objetos em movimento. A detecção depende do tráfego Wi-Fi e da posição do dispositivo.
 
-The whole build is around $50. Cardputer ADV is $30, grab [two of these TFT screens for $20](https://a.co/d/0bZbfTqO), find somebody with a 3D printer, and you've got yourself a handheld human radar that looks absolutely unhinged. I'm really, really happy with how this came out.
+## Requisitos
 
----
+| Placa | Ambiente PlatformIO | Tela |
+| --- | --- | --- |
+| LilyGO T-Deck Plus | `t-deck-plus-radar-csi` | ST7789 integrada de 320 × 240. A tela alterna entre radar, visualização 3D e painel de estado. |
+| M5Stack Cardputer ADV | `cardputer-radar-csi` | Tela integrada para o painel de estado. Tela ILI9341 externa para o radar ou a visualização 3D. |
 
-## How it works
+Use um cabo USB-C com suporte a dados e uma rede Wi-Fi de 2,4 GHz. A placa mede o CSI localmente. A tela externa é necessária somente para exibir o radar e a visualização 3D do Cardputer ADV.
 
-Wi-Fi signals bounce off everything in a room: walls, furniture, doors, your cat, and that weird little flesh bag you call your body. CSI data captures the *fingerprint* of those reflections. When something moves, that fingerprint changes. This firmware tracks those changes and uses them to detect presence and motion in real time.
+## Instalação
 
-It runs entirely on the Cardputer ADV. No external sensor, no second device. The ESP32-S3 is dual-core, so one core handles the sensing while the other drives the screens. Everything is self-contained.
+### Compilar e gravar com PlatformIO
 
----
+1. Instale o [PlatformIO](https://platformio.org/install/).
+2. Abra um terminal no diretório deste repositório.
+3. Conecte a placa ao computador com o cabo USB-C.
+4. Execute o comando da sua placa.
 
-## Hardware
+T-Deck Plus
 
-| Board | Role |
-|-------|------|
-| M5Stack Cardputer ADV (ESP32-S3 / StampS3) | Console UI + CSI sensor |
+```sh
+pio run -e t-deck-plus-radar-csi -t upload
+```
 
-An external [ILI9341 TFT display](https://a.co/d/0bZbfTqO) is wired to the Cardputer ADV GPIO header for the radar scope screen.
-
----
-
-## Displays
-
-Both screens are running at the same time showing different things (not a clone, actual different content):
-
-- **Top, external ILI9341:** PPI-style radar scope. Rotating sweep with a phosphor trail. When motion crosses the threshold it paints contact blips; radius from RSSI, heat and size from motion intensity.
-- **Bottom, built-in screen:** WiFi IP, status pill, PRESENCE / CLEAR banner, scrolling motion graph, threshold value, and key hints.
-
----
-
-## Flash the pre-built binary (easiest)
-
-Don't want to deal with PlatformIO? Grab the latest `.bin` from the [Releases page](../../releases) and flash it in your browser using [ESP Web Flasher](https://esptool.spacehuhn.com/):
-
-1. Plug in your Cardputer ADV via USB-C
-2. Go to [esptool.spacehuhn.com](https://esptool.spacehuhn.com/)
-3. Click **Connect** and select your device
-4. Upload the `.bin` from the latest release at address `0x0`
-5. Done
-
-On first boot it'll scan for networks, let you pick one, and ask for the password. Credentials get saved to the device so it won't ask again.
-
----
-
-## Build from source
-
-Requires [PlatformIO](https://platformio.org/).
+Cardputer ADV
 
 ```sh
 pio run -e cardputer-radar-csi -t upload
 ```
 
----
+Para compilar sem gravar, remova `-t upload` do comando.
 
-## Keyboard controls
+### Gravar um binário de uma versão publicada
 
-| Key | Action |
-|-----|--------|
-| `c` | Trigger calibration (empty-room baseline) |
-| `,` | Decrease detection threshold |
-| `/` | Increase detection threshold |
-| `` ` `` | Open settings menu |
+1. Abra a página de [versões publicadas](https://github.com/luctrev/T-Deck-CSI-Human-Detector/releases).
+2. Baixe o arquivo combinado da sua placa quando ele estiver disponível.
+   - T-Deck Plus: `t-deck-plus-csi-<versão>.bin`.
+   - Cardputer ADV: `cardputer-csi-<versão>.bin`.
+3. Abra o [ESP Web Flasher](https://esptool.spacehuhn.com/) em um navegador compatível com Web Serial.
+4. Selecione **Connect**.
+5. Selecione a porta USB da placa.
+6. Grave o arquivo combinado no endereço `0x0`.
+7. Pressione **RST** para iniciar o firmware.
 
----
+O arquivo `firmware.bin` do PlatformIO contém somente a aplicação. Use o arquivo combinado para gravar no endereço `0x0`.
 
-## Project structure
+### Se a porta USB do T-Deck Plus não aparecer
 
-```
-├── platformio.ini          Build config
-├── partitions.csv          8MB dual-OTA partition table
-├── include/
-│   ├── radar_link.h        Protocol parser, state, 240-sample motion history
-│   └── ext_panel.h         External ILI9341 panel driver
-└── src/main.cpp            Dual-screen radar UI, CSI callbacks, key handling
-```
+1. Desconecte o cabo USB-C.
+2. Pressione e mantenha pressionado o centro da trackball (**BOOT**).
+3. Conecte o cabo USB-C.
+4. Solte a trackball.
+5. Repita a gravação.
+6. Pressione **RST** com a trackball solta.
 
----
+[Guia de instalação da LilyGO](https://wiki.lilygo.cc/products/t-deck-series/t-deck-plus/quick-start)
 
-## Dev notes
+## Configurar o Wi-Fi
 
-- `ARDUINO_USB_CDC_ON_BOOT=1`: `Serial` is the USB-C port.
-- Platform: `espressif32@6.12.0`, board `m5stack-stamps3`, Arduino framework.
+1. Ligue a placa. O seletor de rede abre quando ainda não há uma rede salva.
+2. Selecione a rede com as teclas de navegação da sua placa.
+3. Confirme a seleção.
+4. Digite a senha se o seletor solicitar.
+5. Confirme a senha.
+6. Verifique o endereço IP no painel de estado.
 
----
+O firmware salva as credenciais após uma conexão bem-sucedida. Para trocar de rede, abra **SETTINGS**. Selecione **WIFI NET**. Pressione uma das teclas de ajuste para abrir o seletor.
 
-## Roadmap
+| Ação no seletor | T-Deck Plus | Cardputer ADV |
+| --- | --- | --- |
+| Mover para cima ou para baixo | `w` ou `x` | `;` ou `.` |
+| Selecionar a rede ou confirmar a senha | **Enter** | **Enter** ou `/` |
+| Apagar o último caractere | **Backspace** | **Backspace** |
+| Cancelar | Pressione o centro da trackball | Tecla do acento grave (`` ` ``) |
 
-1. Calibration wizard with on-screen progress indicator
-2. Dual-antenna bearing estimation toward directional blips on the radar scope
-3. Presence event log with optional SD card persistence
+Use **SYM** no T-Deck Plus para digitar os símbolos impressos no teclado. Use uma senha que o teclado da placa consiga digitar.
 
----
+## Operação
 
-## The terrifying part
+| Ação | T-Deck Plus | Cardputer ADV |
+| --- | --- | --- |
+| Alternar visualização | `v` alterna entre radar, 3D e estado | `.` alterna entre radar e 3D na tela externa |
+| Reduzir ou aumentar o limiar | `a` ou `d` | `,` ou `/` |
+| Abrir ou salvar e fechar **SETTINGS** | `s` | Tecla do acento grave (`` ` ``) |
+| Mover para cima ou para baixo no menu | `w` ou `x` | `;` ou `.` |
+| Alterar o item selecionado no menu | `a` ou `d` | `,` ou `/` |
 
-There's almost nothing you can do to protect yourself from this. Wi-Fi goes through walls, floors, and pretty much anything else, because that's the whole point of Wi-Fi. This technology holds a ton of promise for things like elderly fall detection and hospital monitoring, but the privacy implications are real.
+O limiar inicial do modo CSI é de 15%. Cada ajuste altera o valor em 5 pontos percentuais, entre 5% e 95%. O firmware calcula a referência do sinal automaticamente. Após detectar movimento, o indicador pode continuar ativo por cerca de 10 segundos.
 
-I built this to show that you don't need a $60 billion government contract. You just need $50 and a little bit of tinkering time to build something that does what seemingly should be impossible.
+- **PALETTE** altera as cores.
+- **SCREEN** ajusta o brilho da tela integrada.
+- **EXT PANEL** ajusta o brilho da imagem externa no Cardputer ADV.
+- **WIFI NET** abre o seletor de rede.
 
-Are we okay with this? Drop a comment on the video and let me know.
+O ícone de bateria do T-Deck Plus mostra uma estimativa baseada na tensão da bateria.
+
+## Solução de problemas
+
+| Condição | Ação |
+| --- | --- |
+| Nenhuma rede na lista | Verifique se o ponto de acesso transmite em 2,4 GHz. Pressione uma tecla para pesquisar novamente. |
+| A conexão falha | Selecione **WIFI NET** e tente novamente. Confira a rede e a senha. |
+| O indicador muda quando a placa se move | Coloque a placa sobre uma superfície estável. Repita a observação com a placa parada. |
+| O radar indica contato com frequência em um ambiente estável | Aumente o limiar. Aguarde o indicador voltar a **CLEAR**. |
+| O radar reage pouco ao movimento | Reduza o limiar. Mova-se novamente no ambiente. |
+
+## Privacidade
+
+Use o detector em ambientes onde você tem autorização. Sinais Wi-Fi podem atravessar algumas divisórias. Por isso, o movimento fora da área de interesse pode alterar o sinal medido.
+
+## Referência técnica
+
+- `platformio.ini` define os ambientes e as dependências.
+- `src/radar_board.cpp` inicializa os periféricos de cada placa.
+- `src/main.cpp` contém a aquisição de CSI e a interface.
+- `include/radar_link.h` mantém o estado e o histórico de movimento.
+- `include/ext_panel.h` configura a tela ILI9341 do Cardputer ADV.
+
+Consulte [CLAUDE.md](CLAUDE.md) para ver a pinagem, a configuração de memória e a verificação em bancada. O texto em português aplica princípios de redação da ASD-STE100, como frases curtas, termos consistentes e instruções no imperativo. A ASD-STE100 define um vocabulário controlado para o inglês. [ASD-STE100](https://www.asd-ste100.org/about_STE.html)
+
+## English summary
+
+This ESP32-S3 firmware uses Wi-Fi Channel State Information (CSI) to estimate motion. The LilyGO T-Deck Plus uses its built-in ST7789 display and keyboard. Press **V** to change views and **S** to open settings. Build with `pio run -e t-deck-plus-radar-csi`. The M5Stack Cardputer ADV uses the `cardputer-radar-csi` environment.
