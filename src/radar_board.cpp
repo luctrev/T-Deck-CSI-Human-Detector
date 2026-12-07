@@ -26,12 +26,13 @@ constexpr int kBatteryAdc = 4;
 class DeckPanel : public lgfx::Panel_ST7789 {
 protected:
     const uint8_t* getInitCommands(uint8_t list) const override {
-        // Power and gamma settings from LilyGO's T-Deck ST7789 INIT_SEQUENCE_2.
-        // LovyanGFX sets the pixel format, inversion, and address window.
+        // Match the ST7789 command order in LilyGoLib's TDeckDisplayConfig.
         static constexpr uint8_t commands[] = {
             CMD_SWRESET, CMD_INIT_DELAY, 120,
             CMD_SLPOUT, CMD_INIT_DELAY, 120,
             CMD_NORON, 0,
+            CMD_MADCTL, 1, MAD_RGB,
+            CMD_COLMOD, 1, RGB565_2BYTE,
             CMD_PORCTRL, 5, 0x0C, 0x0C, 0x00, 0x33, 0x33,
             CMD_GCTRL, 1, 0x75,
             CMD_VCOMS, 1, 0x1A,
@@ -40,15 +41,21 @@ protected:
             CMD_VRHS, 1, 0x13,
             CMD_VDVSET, 1, 0x20,
             CMD_FRCTR2, 1, 0x0F,
-            CMD_PWCTRL1, 2, 0xA4, 0xA1,
             CMD_PVGAMCTRL, 14, 0xD0, 0x0D, 0x14, 0x0D, 0x0D, 0x09, 0x38,
                                 0x44, 0x4E, 0x3A, 0x17, 0x18, 0x2F, 0x30,
             CMD_NVGAMCTRL, 14, 0xD0, 0x09, 0x0F, 0x08, 0x07, 0x14, 0x37,
                                 0x44, 0x4D, 0x38, 0x15, 0x16, 0x2C, 0x3E,
+            CMD_INVON, 0,
+            CMD_CASET, 4, 0x00, 0x00, 0x00, 0xEF,
+            CMD_RASET, 4 | CMD_INIT_DELAY, 0x00, 0x00, 0x01, 0x3F, 120,
             CMD_DISPON, CMD_INIT_DELAY, 120,
             0xFF, 0xFF
         };
         return list == 0 ? commands : nullptr;
+    }
+
+    uint8_t getMadCtl(uint8_t rotation) const override {
+        return lgfx::Panel_ST7789::getMadCtl(rotation) & ~(MAD_ML | MAD_MH);
     }
 };
 
@@ -106,19 +113,28 @@ bool begin() {
         pinMode(cs, OUTPUT);
         digitalWrite(cs, HIGH);
     }
+    pinMode(kSpiMiso, INPUT_PULLUP);
     pinMode(kLcdBacklight, OUTPUT);
     digitalWrite(kLcdBacklight, LOW);
-    pinMode(kTrackballButton, INPUT_PULLUP);
-    analogSetPinAttenuation(kBatteryAdc, ADC_11db);
 
-    delay(500); // Allow the keyboard controller to start.
-    Wire.begin(kKeyboardSda, kKeyboardScl, 100000);
-    Wire.setTimeOut(10);
+    delay(500); // Allow the peripheral supply and keyboard to stabilize.
+    Serial.printf("[T-Deck Plus] boot, PSRAM: %u bytes\n", ESP.getPsramSize());
 
     auto& display = statusDisplay();
     if (!display.init()) return false;
     display.setRotation(1);
     display.fillScreen(TFT_BLACK);
+    display.setTextColor(TFT_WHITE, TFT_BLACK);
+    display.drawString("T-Deck Plus: Starting Wi-Fi CSI", 8, 8);
+    setBrightness(100);
+    Serial.println("[T-Deck Plus] LCD initialization sent");
+
+    pinMode(kTrackballButton, INPUT_PULLUP);
+    analogSetPinAttenuation(kBatteryAdc, ADC_11db);
+    if (!Wire.begin(kKeyboardSda, kKeyboardScl, 100000)) {
+        Serial.println("[T-Deck Plus] I2C initialization failed");
+    }
+    Wire.setTimeOut(10);
     return true;
 }
 

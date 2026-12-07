@@ -104,11 +104,14 @@ O ícone de bateria do T-Deck Plus mostra uma estimativa baseada na tensão da b
 
 | Condição | Ação |
 | --- | --- |
+| Tela preta após gravar o T-Deck Plus | Solte a trackball. Pressione **RST**. Se a tela continuar preta, abra o monitor serial a 115200 bit/s. Pressione **RST** e registre as primeiras linhas. |
 | Nenhuma rede na lista | Verifique se o ponto de acesso transmite em 2,4 GHz. Pressione uma tecla para pesquisar novamente. |
 | A conexão falha | Selecione **WIFI NET** e tente novamente. Confira a rede e a senha. |
 | O indicador muda quando a placa se move | Coloque a placa sobre uma superfície estável. Repita a observação com a placa parada. |
 | O radar indica contato com frequência em um ambiente estável | Aumente o limiar. Aguarde o indicador voltar a **CLEAR**. |
 | O radar reage pouco ao movimento | Reduza o limiar. Mova-se novamente no ambiente. |
+
+O T-Deck Plus exibe **T-Deck Plus: Starting Wi-Fi CSI** antes de configurar o Wi-Fi. A linha `[T-Deck Plus] LCD initialization sent` indica que o programa enviou os comandos de inicialização ao ST7789.
 
 ## Privacidade
 
