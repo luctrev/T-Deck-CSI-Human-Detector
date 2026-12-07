@@ -66,8 +66,8 @@ O arquivo `firmware.bin` do PlatformIO contém somente a aplicação. Use o arqu
 1. Ligue a placa. O seletor de rede abre quando ainda não há uma rede salva.
 2. Selecione a rede com as teclas de navegação da sua placa.
 3. Confirme a seleção.
-4. Digite a senha se o seletor solicitar.
-5. Confirme a senha.
+4. Se a rede for protegida, o seletor exibe **Digite a senha** e o nome da rede.
+5. Digite a senha no teclado da placa. Pressione **Enter** para conectar.
 6. Verifique o endereço IP no painel de estado.
 
 O firmware salva as credenciais após uma conexão bem-sucedida. Para trocar de rede, abra **SETTINGS**. Selecione **WIFI NET**. Pressione uma das teclas de ajuste para abrir o seletor.

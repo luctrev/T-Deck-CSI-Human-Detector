@@ -476,15 +476,30 @@ static bool runWifiPicker() {
 
         for (;;) {
             canvas.fillSprite(cBg);
-            char h[30]; snprintf(h, sizeof(h), "PWD: %.18s", newSsid); hdr(h);
-            const int visible = min(static_cast<int>(strlen(newPass)), (W - 24) / canvas.textWidth("*"));
-            char stars[65];
-            memset(stars, '*', visible);
-            stars[visible] = '\0';
-            char field[70]; snprintf(field, sizeof(field), "> %s_", stars);
-            canvas.setTextSize(1); canvas.setTextColor(TFT_WHITE, cBg);
-            canvas.drawString(field, 8, H / 2 - 6);
-            ftr(radarBoard::kWifiPasswordHint); pushStatusBuffer();
+            hdr("CONFIGURAR WI-FI");
+            const int y = H / 2 - 32;
+            canvas.setTextSize(2);
+            canvas.setTextColor(TFT_WHITE, cBg);
+            canvas.drawString("Digite a senha", 8, y);
+
+            canvas.setTextSize(1);
+            canvas.setTextColor(gColB, cBg);
+            const int maxName = (W - 16) / canvas.textWidth("*") - 6;
+            char network[sizeof(newSsid) + 6];
+            snprintf(network, sizeof(network), "Rede: %.*s", maxName, newSsid);
+            canvas.drawString(network, 8, y + 20);
+
+            canvas.drawRoundRect(8, y + 34, W - 16, 20, 3, gColA);
+            const int visible = min(static_cast<int>(strlen(newPass)), (W - 40) / canvas.textWidth("*"));
+            char masked[65];
+            memset(masked, '*', visible);
+            masked[visible] = '\0';
+            canvas.setTextColor(TFT_WHITE, cBg);
+            canvas.drawString(visible ? masked : "Use o teclado", 16, y + 41);
+
+            canvas.setTextColor(gColB, cBg);
+            canvas.drawString(radarBoard::kWifiPasswordHint, 8, y + 63);
+            pushStatusBuffer();
 
             char c = waitKey();
             if (radarBoard::wifiConfirm(c)) break;

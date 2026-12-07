@@ -18,7 +18,7 @@ constexpr char kWifiCancelKey = '\x1b';
 constexpr const char* kSettingsHint = "W/X:nav  A/D:change  S:save";
 constexpr const char* kStatusHint = "V:view  A/D:threshold  S:settings";
 constexpr const char* kWifiListHint = "W/X:nav  Enter:select  Ball:back";
-constexpr const char* kWifiPasswordHint = "Enter:confirm  Ball:back";
+constexpr const char* kWifiPasswordHint = "Enter: conectar   Trackball: cancelar";
 constexpr const char* kWifiEmptyHint = "Any key:rescan  Ball:back";
 constexpr bool wifiConfirm(char key) { return key == '\r'; }
 #else
@@ -34,7 +34,7 @@ constexpr char kWifiCancelKey = '`';
 constexpr const char* kSettingsHint = ";/.:nav  ,//:change  `:save";
 constexpr const char* kStatusHint = ".:view  ,//:threshold  `:settings";
 constexpr const char* kWifiListHint = ";/.:nav  Enter or /:select  `:cancel";
-constexpr const char* kWifiPasswordHint = "Enter or /:confirm  `:cancel";
+constexpr const char* kWifiPasswordHint = "Enter ou /: conectar   `: cancelar";
 constexpr const char* kWifiEmptyHint = "Any key:rescan  `:cancel";
 constexpr bool wifiConfirm(char key) { return key == '\r' || key == '/'; }
 #endif
