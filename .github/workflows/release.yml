@@ -19,22 +19,32 @@ jobs:
           key: pio-${{ hashFiles('platformio.ini') }}
 
       - name: Install PlatformIO
-        run: pip install platformio esptool
+        run: pip install platformio 'esptool>=4.8,<5'
 
       - name: Build firmware
-        run: pio run -e cardputer-radar-csi
+        run: pio run -e cardputer-radar-csi -e t-deck-plus-radar-csi
 
       - name: Merge binaries
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          python -m esptool --chip esp32s3 merge_bin \
-            -o cardputer-csi-${{ github.ref_name }}.bin \
-            --flash_mode qio --flash_size 8MB \
-            0x0000 .pio/build/cardputer-radar-csi/bootloader.bin \
-            0x8000 .pio/build/cardputer-radar-csi/partitions.bin \
-            0x10000 .pio/build/cardputer-radar-csi/firmware.bin
+          ota_boot="${PLATFORMIO_CORE_DIR:-$HOME/.platformio}/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin"
+          merge_firmware() {
+            local build_dir=".pio/build/$1"
+            python -m esptool --chip esp32s3 merge_bin \
+              -o "$2-csi-$RELEASE_TAG.bin" \
+              0x0000 "$build_dir/bootloader.bin" \
+              0x8000 "$build_dir/partitions.bin" \
+              0xe000 "$ota_boot" \
+              0x10000 "$build_dir/firmware.bin"
+          }
+          merge_firmware cardputer-radar-csi cardputer
+          merge_firmware t-deck-plus-radar-csi t-deck-plus
 
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          files: cardputer-csi-${{ github.ref_name }}.bin
+          files: |
+            cardputer-csi-${{ github.ref_name }}.bin
+            t-deck-plus-csi-${{ github.ref_name }}.bin
           generate_release_notes: true
