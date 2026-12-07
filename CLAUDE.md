@@ -38,7 +38,7 @@ A definição base do T-Deck Plus no PlatformIO é `esp32-s3-devkitc-1`. O ambie
 
 A inicialização ativa a alimentação dos periféricos. Antes de usar o SPI, ela coloca os três sinais CS em nível alto. A sequência do ST7789 usa os parâmetros de alimentação e gama publicados pela LilyGO. O controle da luz de fundo usa pulsos no GPIO42 e 16 níveis. O código lê o teclado em modo caractere. Ao ligar a placa para executar o firmware, mantenha a trackball solta.
 
-A tela integrada exibe uma visualização por vez. O menu e o seletor Wi-Fi têm prioridade sobre o radar. O buffer de estado tem 320 × 240 pixels. O buffer das visualizações radar e 3D tem 240 × 180 pixels. O firmware amplia a imagem ao transferir esse buffer para a tela.
+A tela integrada exibe uma visualização por vez. O menu e o seletor Wi-Fi têm prioridade sobre o radar. O buffer de estado tem 320 × 240 pixels. O buffer das visualizações radar e 3D tem 240 × 180 pixels. O M5GFX amplia a imagem no buffer de estado. O Arduino SPI envia os pixels RGB565 do buffer de estado ao ST7789 a 40 MHz.
 
 [Pinagem e exemplos da LilyGO](https://github.com/Xinyuan-LilyGO/T-Deck) · [Documentação do T-Deck Plus](https://wiki.lilygo.cc/products/t-deck-series/t-deck-plus/)
 

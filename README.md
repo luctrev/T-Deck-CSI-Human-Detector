@@ -111,7 +111,7 @@ O ícone de bateria do T-Deck Plus mostra uma estimativa baseada na tensão da b
 | O radar indica contato com frequência em um ambiente estável | Aumente o limiar. Aguarde o indicador voltar a **CLEAR**. |
 | O radar reage pouco ao movimento | Reduza o limiar. Mova-se novamente no ambiente. |
 
-O T-Deck Plus exibe **T-Deck Plus: Starting Wi-Fi CSI** antes de configurar o Wi-Fi. A linha `[T-Deck Plus] LCD initialization sent` indica que o programa enviou os comandos de inicialização ao ST7789.
+O T-Deck Plus exibe **T-Deck Plus: Starting Wi-Fi CSI** antes de configurar o Wi-Fi. A linha `[T-Deck Plus] LCD commands sent over SPI at 40 MHz` indica que o programa enviou os comandos de inicialização ao ST7789.
 
 ## Privacidade
 

@@ -44,9 +44,16 @@ struct Battery {
     bool charging;
 };
 
+struct DisplaySize {
+    int width;
+    int height;
+};
+
 bool begin();
-lgfx::LGFX_Device& statusDisplay();
-lgfx::LGFX_Device& radarDisplay();
+DisplaySize statusDisplaySize();
+void showStatusMessage(const char* message);
+void presentStatus(M5Canvas& canvas);
+void presentRadar(M5Canvas& radar, M5Canvas& status);
 std::vector<char> readKeys();
 void setBrightness(uint8_t percent);
 Battery battery();

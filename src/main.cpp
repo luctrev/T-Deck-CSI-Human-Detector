@@ -130,7 +130,6 @@ static float           gThreshold = 0.15f;
 #else
 static float           gThreshold = 0.35f;
 #endif
-static const float     EXT_ZOOM   = 320.0f / 240.0f;   // 240x180 * 1.333 = 320x240, fills panel
 
 // ── Color palettes & runtime settings ─────────────────────────────────────────
 struct Palette { uint8_t aR,aG,aB, bR,bG,bB; const char* name; };
@@ -163,7 +162,7 @@ static void applyPalette(uint8_t idx) {
 }
 
 static void pushStatusBuffer() {
-    canvas.pushSprite(&radarBoard::statusDisplay(), 0, 0);
+    radarBoard::presentStatus(canvas);
 }
 
 // Scale the topCanvas pixel buffer by gExtBright% before pushRotateZoom.
@@ -1403,7 +1402,7 @@ static void drawRaycaster() {
   drawGhost(rCx, rCy - 5, now);
 
   if (radarBoard::kHasExternalDisplay) applyExtBrightness();
-  topCanvas.pushRotateZoom(&radarBoard::radarDisplay(), 160, 120, 0.0f, EXT_ZOOM, EXT_ZOOM);
+  radarBoard::presentRadar(topCanvas, canvas);
 }
 
 static void drawTop() {
@@ -1643,9 +1642,8 @@ static void drawTop() {
   topCanvas.fillRect(0,   H-2, 2, 2, cCorner);
   topCanvas.fillRect(W-2, H-2, 2, 2, cCorner);
 
-  // scale-to-fit onto the 320x240 TFT (240x180 * EXT_ZOOM = 320x240, no letterbox)
   if (radarBoard::kHasExternalDisplay) applyExtBrightness();
-  topCanvas.pushRotateZoom(&radarBoard::radarDisplay(), 160, 120, 0.0f, EXT_ZOOM, EXT_ZOOM);
+  radarBoard::presentRadar(topCanvas, canvas);
 }
 
 // --------------------------------------------------------------------------
@@ -1698,12 +1696,12 @@ void setup() {
 
   loadSettings();
   radarBoard::setBrightness(gBright);
-  auto& display = radarBoard::statusDisplay();
+  const auto display = radarBoard::statusDisplaySize();
   canvas.setPsram(radarBoard::kHasPsram);
   canvas.setColorDepth(16);
-  if (!canvas.createSprite(display.width(), display.height())) {
+  if (!canvas.createSprite(display.width, display.height)) {
     Serial.println("Status buffer allocation failed");
-    display.drawString("Status buffer allocation failed", 4, 4);
+    radarBoard::showStatusMessage("Status buffer allocation failed");
     return;
   }
 
